@@ -6,7 +6,7 @@
  * 合言葉: 環境変数 LEDGER_PASSCODE があればそれ。無ければ最初に画面で決めた合言葉（ソルト付きハッシュ）を Redis に置く。
  */
 import type { LedgerEntry } from "./ledger";
-import { sanitizeEntry } from "./ledger";
+import { fromCSV, sanitizeEntry } from "./ledger";
 
 const KEY_ENTRIES = "omura:ledger:entries";
 const KEY_BACKUP = "omura:ledger:backup"; // 書き換え前の中身を新しい順に30件まで残す
@@ -45,8 +45,28 @@ async function cmd<T = unknown>(...args: (string | number)[]): Promise<T> {
   return json.result as T;
 }
 
+/**
+ * 帳簿がまだ空のときだけ、環境変数 LEDGER_SEED_CSV_B64（帳簿.csv を base64 にしたもの）を最初の中身として入れる。
+ * これまでの記録を公開リポジトリに置かずに本番へ移すため。1回入れたあとは使わない。
+ */
+async function seedIfEmpty(): Promise<LedgerEntry[]> {
+  const b64 = process.env.LEDGER_SEED_CSV_B64;
+  if (!b64) return [];
+  const bytes = Uint8Array.from(atob(b64.trim()), (c) => c.charCodeAt(0));
+  const rows = fromCSV(new TextDecoder().decode(bytes));
+  if (!rows.length) return [];
+  // 同時に2回読まれても二重に入らないよう、空のときだけ書く
+  const ok = await cmd<string | null>("SET", KEY_ENTRIES, JSON.stringify(rows), "NX");
+  return ok === "OK" ? rows : [];
+}
+
 export async function loadEntries(): Promise<LedgerEntry[]> {
-  const raw = await cmd<string | null>("GET", KEY_ENTRIES);
+  let raw = await cmd<string | null>("GET", KEY_ENTRIES);
+  if (!raw) {
+    const seeded = await seedIfEmpty();
+    if (seeded.length) return seeded;
+    raw = await cmd<string | null>("GET", KEY_ENTRIES);
+  }
   if (!raw) return [];
   try {
     const arr = JSON.parse(raw) as unknown[];
