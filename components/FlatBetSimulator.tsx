@@ -1,10 +1,18 @@
 "use client";
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { FLAT_BET_LOG, FLAT_BET_RANGE, FLAT_BET_REFUNDS } from "@/lib/flatBetLog";
+import { FLAT_BET_LOG, FLAT_BET_RANGE, FLAT_BET_REFUNDS, type FlatBetRow } from "@/lib/flatBetLog";
+import { FLAT_BET_LOG_OLD, FLAT_BET_RANGE_OLD, FLAT_BET_REFUNDS_OLD } from "@/lib/flatBetLogOld";
 import { dayNumber, simulate, type Bucket, type DayResult } from "@/lib/flatBetStats";
 
 /** 最後に買う日（ログは日付順） */
 const LAST_BUY_DAY = FLAT_BET_LOG.length > 0 ? FLAT_BET_LOG[FLAT_BET_LOG.length - 1].d : "";
+
+/** 2016-10〜2022 は見送りサインを決めるのに使っていない参考期間。2023-01-01 からがサインを選んだ期間 */
+const REF_UNTIL = "2023-01-01";
+const LOG_ALL: FlatBetRow[] = [...FLAT_BET_LOG_OLD, ...FLAT_BET_LOG];
+/** 期間: now=2023年〜（今の方針の検証期間） / old=2016〜2022（参考） / through=通し / "YYYY"=その年 */
+type Period = "now" | "old" | "through" | string;
+const isRefYear = (y: string) => y < REF_UNTIL.slice(0, 4);
 
 /**
  * 定額買いの収支シミュレーター。
@@ -41,6 +49,8 @@ const tickLabel = (v: number) => {
 };
 /** 的中日は実払戻の倍率を表示する（オッズCSVの値が締切前のもので払戻とずれる日があるため）。ずれた日は * を付ける */
 const oddsLabel = (r: { o: number; pay: number }) => {
+  // 12Rオッズの記録が無い日（2016-10-31〜2017-03-07）は o=0
+  if (r.o === 0) return r.pay > 0 ? (r.pay / 100).toFixed(1) : "—";
   if (r.pay > 0) {
     const real = r.pay / 100;
     return `${real.toFixed(1)}${Math.abs(real - r.o) >= 0.1 ? "*" : ""}`;
@@ -90,7 +100,7 @@ export default function FlatBetSimulator() {
   const amount = useSyncExternalStore(subscribeAmount, readAmount, serverAmount);
   // 入力欄の途中の文字列。null のときは確定済みの定額を表示する
   const [draft, setDraft] = useState<string | null>(null);
-  const [year, setYear] = useState<string>("all");
+  const [year, setYear] = useState<Period>("now");
   const [barMode, setBarMode] = useState<"month" | "year">("month");
 
   const apply = (v: number) => {
@@ -100,14 +110,23 @@ export default function FlatBetSimulator() {
   };
 
   const yearOptions = useMemo(() => {
-    const ys = new Set(FLAT_BET_LOG.map((r) => r.d.slice(0, 4)));
+    const ys = new Set(LOG_ALL.map((r) => r.d.slice(0, 4)));
     return [...ys].sort();
   }, []);
 
   const log = useMemo(
-    () => (year === "all" ? FLAT_BET_LOG : FLAT_BET_LOG.filter((r) => r.d.startsWith(year))),
+    () =>
+      year === "now"
+        ? FLAT_BET_LOG
+        : year === "old"
+          ? FLAT_BET_LOG_OLD
+          : year === "through"
+            ? LOG_ALL
+            : LOG_ALL.filter((r) => r.d.startsWith(year)),
     [year],
   );
+  // 表示中の期間に参考期間（2016〜2022）が入っているか
+  const hasRef = year === "old" || year === "through" || (year.length === 4 && isRefYear(year));
   const s = useMemo(() => simulate(log, amount), [log, amount]);
   const roi = s.invested > 0 ? (s.returned / s.invested) * 100 : 0;
 
@@ -117,12 +136,12 @@ export default function FlatBetSimulator() {
       <p className="text-xs leading-relaxed text-gray-400">
         ①11R 1着=1号艇 ②10Rと11Rの3連単が不一致、かつ「今日」タブの見送りサイン7つ（雨・曇り・1号艇の勝率差≤−1.0・展示タイム4位以下・
         他艇チルト0.5以上・1号艇チルト0.5以上・進入が枠なりでない）に当てはまらない日に、12R 3連単の1番人気を1点だけ同じ金額で買い続けた場合の収支です。
-        対象 {FLAT_BET_RANGE.from}〜{FLAT_BET_RANGE.to}、{FLAT_BET_LOG.length}日。確定オッズ・実払戻で計算。
+        「2023年〜」は {FLAT_BET_RANGE.from}〜{FLAT_BET_RANGE.to} の{FLAT_BET_LOG.length}日。確定オッズ・実払戻で計算。
         {LAST_BUY_DAY && LAST_BUY_DAY < FLAT_BET_RANGE.to &&
           `最後に買う日だったのは${LAST_BUY_DAY}で、そのあと${FLAT_BET_RANGE.to}までは買う日がありません（グラフはその日で止まって見えます）。`}
         データは毎朝自動で最新の結果まで作り直しています。
-        {FLAT_BET_REFUNDS.length > 0 &&
-          `1番人気に入っている艇のフライング等で返還になった${FLAT_BET_REFUNDS.length}日（${FLAT_BET_REFUNDS.join("・")}）は収支0なので回数に入れていません。`}
+        {FLAT_BET_REFUNDS.length + FLAT_BET_REFUNDS_OLD.length > 0 &&
+          `1番人気に入っている艇のフライング等で返還になった${FLAT_BET_REFUNDS_OLD.length + FLAT_BET_REFUNDS.length}日（${[...FLAT_BET_REFUNDS_OLD, ...FLAT_BET_REFUNDS].join("・")}）は収支0なので回数に入れていません。`}
       </p>
 
       {/* 入力行: 定額と期間 */}
@@ -167,16 +186,37 @@ export default function FlatBetSimulator() {
         </div>
         <div className="flex flex-wrap items-center gap-2 border-t border-gray-700 pt-3">
           <span className="text-xs font-bold text-gray-300">期間</span>
-          <Chip active={year === "all"} onClick={() => setYear("all")}>
-            全期間
+          <Chip active={year === "now"} onClick={() => setYear("now")}>
+            2023年〜（今の方針）
           </Chip>
+          <Chip active={year === "old"} onClick={() => setYear("old")} reference>
+            2016〜2022（参考）
+          </Chip>
+          <Chip active={year === "through"} onClick={() => setYear("through")}>
+            通し（2016〜）
+          </Chip>
+        </div>
+        <div className="flex flex-wrap gap-2">
           {yearOptions.map((y) => (
-            <Chip key={y} active={year === y} onClick={() => setYear(y)}>
+            <Chip key={y} active={year === y} onClick={() => setYear(y)} reference={isRefYear(y)}>
               {y}年
             </Chip>
           ))}
         </div>
+        <p className="text-[11px] leading-relaxed text-gray-500">点線の枠は参考期間（2016〜2022年）です。</p>
       </div>
+
+      {/* 参考期間の注意 */}
+      {hasRef && (
+        <div className="rounded-lg border border-amber-600/60 bg-amber-900/20 p-3 text-xs leading-relaxed text-amber-100">
+          <div className="mb-1 font-bold text-amber-300">2016〜2022年は参考の数字です</div>
+          見送りサイン7つは2023年以降のデータを見て選んだので、2023年以降の成績は「よく当たるように選んだ期間そのもの」です。
+          2016年10月末〜2022年はサインを選ぶときに使っていない期間で、ここに同じルールを当てはめると
+          {` ${FLAT_BET_LOG_OLD.length}日・的中${FLAT_BET_LOG_OLD.filter((r) => r.pay > 0).length}回、回収率は約99%とほぼトントンでした。`}
+          今後の成績はこの2つの間くらいと見ておくのが安全です。2016-10-31〜2017-03-07 は12Rオッズの記録が無いので、公式の1番人気で的中を判定しています（外れの日の買い目は「不明」）。
+          データは boatrace.jp に残っている最古の 2016-10-31 からです（{FLAT_BET_RANGE_OLD.from} が最初の買う日）。
+        </div>
+      )}
 
       {/* 結果の要約 */}
       <div>
@@ -217,6 +257,9 @@ export default function FlatBetSimulator() {
       <div>
         <h3 className="mb-1 text-xs font-bold text-gray-300">累計収支の推移（1日ごと）</h3>
         <CumulativeChart rows={s.rows} amount={amount} />
+        {year === "through" && (
+          <p className="mt-1 text-[11px] text-gray-500">色の付いた部分が参考期間（2016〜2022年、サインを選ぶ前）です。</p>
+        )}
       </div>
 
       {/* 年別・月別の収支 */}
@@ -252,8 +295,11 @@ export default function FlatBetSimulator() {
             {s.years.map((b) => {
               const r = ((b.pl + b.invested) / b.invested) * 100;
               return (
-                <tr key={b.key} className="border-t border-gray-800">
-                  <td className="py-1.5 text-left">{b.key}</td>
+                <tr key={b.key} className={`border-t border-gray-800 ${isRefYear(b.key) ? "text-gray-400" : ""}`}>
+                  <td className="py-1.5 text-left">
+                    {b.key}
+                    {isRefYear(b.key) && <span className="ml-1 text-[10px] text-amber-400">参考</span>}
+                  </td>
                   <td className="py-1.5">{b.days}</td>
                   <td className="py-1.5">
                     {b.hits}回（{pct(b.hits, b.days)}）
@@ -310,7 +356,18 @@ export default function FlatBetSimulator() {
   );
 }
 
-function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
+function Chip({
+  active,
+  onClick,
+  children,
+  reference = false,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+  /** 参考期間（2016〜2022）のボタンは点線の枠にする */
+  reference?: boolean;
+}) {
   return (
     <button
       type="button"
@@ -318,7 +375,7 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
       aria-pressed={active}
       className={`min-h-8 rounded-full px-3 py-1 text-xs ${
         active ? "bg-yellow-500 font-bold text-black" : "bg-gray-700 text-gray-200 hover:bg-gray-600"
-      }`}
+      } ${reference ? "border border-dashed border-amber-400/70" : "border border-transparent"}`}
     >
       {children}
     </button>
@@ -371,8 +428,17 @@ function CumulativeChart({ rows, amount }: { rows: DayResult[]; amount: number }
       yearTicks.push({ x: PAD.l + ((dn - d0) / (d1 - d0)) * (VW - PAD.l - PAD.r), label: `${yy}年` });
     }
     if (yearTicks.length === 0) yearTicks.push({ x: PAD.l, label: `${y0}年` });
+    // 年が多いときは「'17」のように短くし、8年を超えたら1年おきに文字を出す
+    if (yearTicks.length > 5) {
+      yearTicks.forEach((t, i) => {
+        t.label = i % 2 === 0 || yearTicks.length <= 8 ? `'${t.label.slice(2, 4)}` : "";
+      });
+    }
+    // 参考期間（2023-01-01 より前）の右端。範囲に入っていなければ null
+    const refDn = dayNumber(REF_UNTIL);
+    const refX = d0 < refDn ? PAD.l + ((Math.min(refDn, d1) - d0) / (d1 - d0)) * (VW - PAD.l - PAD.r) : null;
     const path = xs.map((x, i) => `${i === 0 ? "M" : "L"}${x.toFixed(1)},${ys[i].toFixed(1)}`).join(" ");
-    return { xs, ys, y, ticks, yearTicks, path, zero: y(0) };
+    return { xs, ys, y, ticks, yearTicks, path, zero: y(0), refX };
   }, [rows, amount]);
 
   if (!g) return <div className="py-6 text-center text-xs text-gray-500">対象日がありません</div>;
@@ -411,6 +477,16 @@ function CumulativeChart({ rows, amount }: { rows: DayResult[]; amount: number }
         onPointerDown={(e) => locate(e.clientX)}
         onPointerLeave={() => setHover(null)}
       >
+        {g.refX !== null && (
+          <rect
+            x={PAD.l}
+            y={PAD.t}
+            width={Math.max(0, g.refX - PAD.l)}
+            height={LH - PAD.t - PAD.b}
+            fill="#f59e0b"
+            fillOpacity={0.08}
+          />
+        )}
         {g.ticks.map((v) => (
           <g key={v}>
             <line
@@ -426,8 +502,8 @@ function CumulativeChart({ rows, amount }: { rows: DayResult[]; amount: number }
             </text>
           </g>
         ))}
-        {g.yearTicks.map((t) => (
-          <g key={t.label}>
+        {g.yearTicks.map((t, i) => (
+          <g key={i}>
             <line x1={t.x} x2={t.x} y1={PAD.t} y2={LH - PAD.b} stroke={C_GRID} strokeWidth={1} />
             <text x={t.x + 3} y={LH - 8} fontSize={10} fill={C_AXIS}>
               {t.label}
