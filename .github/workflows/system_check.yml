@@ -20,12 +20,13 @@ jobs:
         with:
           path: webapp
 
-      # PR のときは、omura-boatrace に同じ名前のブランチがあればそちらの照合スクリプトを使う（両方を一緒に直すとき用）
+      # PR のときは、omura-boatrace に同じ名前のブランチがあり照合スクリプトが入っていればそちらを使う（両方を一緒に直すとき用）
       - name: 照合スクリプトのブランチを決める
         id: chkref
         run: |
           b="${{ github.head_ref }}"
-          if [ -n "$b" ] && git ls-remote --exit-code --heads https://github.com/toshi140129/omura-boatrace.git "$b" >/dev/null; then
+          # 同じ名前でもデータ用（master 系）のブランチで照合スクリプトが無いときは main を使う
+          if [ -n "$b" ] && curl -sfo /dev/null "https://raw.githubusercontent.com/toshi140129/omura-boatrace/$b/omura_verify.py"; then
             echo "ref=$b" >> "$GITHUB_OUTPUT"
           else
             echo "ref=main" >> "$GITHUB_OUTPUT"
