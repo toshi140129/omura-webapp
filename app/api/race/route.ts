@@ -4,7 +4,7 @@ import { favoriteOf, parseOdds3t, parseRaceResult } from "@/lib/raceResult";
 
 /**
  * GET /api/race?date=2026-11-23 … その日の大村12Rの「3連単1番人気（今のオッズ）」と「結果（3連単の組番・100円あたり払戻）」
- * 帳簿の自動入力用。個人の記録は含まないので合言葉は要らない。
+ * 帳簿の自動入力用。個人の記録は含まない。
  */
 
 export const dynamic = "force-dynamic";
