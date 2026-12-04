@@ -1,0 +1,80 @@
+name: 帳簿に記帳
+
+# 本番アプリ（omura-webapp.vercel.app）の帳簿に1行を書き込む・消す。
+# Claude はアプリに直接つながらないので、これを workflow_dispatch で起動して記帳する。
+# 同じ日・同じレースの行があれば上書き。空欄の項目は 1番人気・結果・払戻を boatrace.jp から自動で埋める。
+on:
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "日付（例 2026-12-04）"
+        required: true
+      amount:
+        description: "購入額（円）。空なら既存の行の額か 50000"
+        required: false
+        default: ""
+      combo:
+        description: "買い目（例 1-2-4）。空なら12Rの3連単1番人気"
+        required: false
+        default: ""
+      result:
+        description: "結果の着順（例 1-2-4、返還）。空なら boatrace.jp から自動"
+        required: false
+        default: ""
+      payout:
+        description: "払戻（円）。空なら自動計算（1点買いのみ）"
+        required: false
+        default: ""
+      memo:
+        description: "メモ"
+        required: false
+        default: ""
+      method:
+        description: "買い方。空なら 3連単1番人気1点"
+        required: false
+        default: ""
+      race:
+        description: "レース"
+        required: false
+        default: "12R"
+      action:
+        description: "save=記帳・上書き / delete=その日の行を消す"
+        required: false
+        default: "save"
+        type: choice
+        options: [save, delete]
+      dry_run:
+        description: "お試し（書き込まない）"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ledger-write
+  cancel-in-progress: false
+
+jobs:
+  add:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 帳簿に書き込む
+        env:
+          LEDGER_DATE: ${{ inputs.date }}
+          LEDGER_AMOUNT: ${{ inputs.amount }}
+          LEDGER_COMBO: ${{ inputs.combo }}
+          LEDGER_RESULT: ${{ inputs.result }}
+          LEDGER_PAYOUT: ${{ inputs.payout }}
+          LEDGER_MEMO: ${{ inputs.memo }}
+          LEDGER_METHOD: ${{ inputs.method }}
+          LEDGER_RACE: ${{ inputs.race }}
+          LEDGER_ACTION: ${{ inputs.action }}
+          LEDGER_DRY_RUN: ${{ inputs.dry_run }}
+        run: node --no-warnings scripts/ledger_add.mjs
