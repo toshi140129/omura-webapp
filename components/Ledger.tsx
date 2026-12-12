@@ -14,32 +14,13 @@ import {
   type LedgerRow,
 } from "@/lib/ledger";
 
-type State = "loading" | "no-store" | "need-setup" | "locked" | "wrong" | "too-many" | "ok" | "error";
+type State = "loading" | "no-store" | "ok" | "error";
 
 type RaceApi = {
   date: string;
   favorite: { combos: string[]; odds: number } | null;
   result: { combo: string; pay: number | null } | null;
 };
-
-const PASS_KEY = "omura.ledgerPass";
-
-function readPass(): string {
-  try {
-    return window.localStorage.getItem(PASS_KEY) ?? "";
-  } catch {
-    return "";
-  }
-}
-
-function writePass(p: string) {
-  try {
-    if (p) window.localStorage.setItem(PASS_KEY, p);
-    else window.localStorage.removeItem(PASS_KEY);
-  } catch {
-    /* ignore */
-  }
-}
 
 function todayJST(): string {
   return new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
@@ -112,48 +93,40 @@ function draftOf(e: LedgerEntry): Draft {
 export default function Ledger() {
   const [state, setState] = useState<State>("loading");
   const [entries, setEntries] = useState<LedgerEntry[]>([]);
-  const [pass, setPass] = useState("");
-  const [passInput, setPassInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [draft, setDraft] = useState<Draft | null>(null);
   const autoChecked = useRef(false);
 
   const call = useCallback(
-    async (method: "GET" | "POST", body?: unknown, p = pass) => {
+    async (method: "GET" | "POST", body?: unknown) => {
       const res = await fetch("/api/ledger", {
         method,
         cache: "no-store",
-        headers: { "Content-Type": "application/json", "x-ledger-pass": encodeURIComponent(p) },
+        headers: { "Content-Type": "application/json" },
         body: body ? JSON.stringify(body) : undefined,
       });
       const json = (await res.json().catch(() => ({ state: "error" }))) as { state: string; entries?: LedgerEntry[] };
       return json;
     },
-    [pass],
+    [],
   );
 
-  const apply = useCallback((json: { state: string; entries?: LedgerEntry[] }, p?: string) => {
+  const apply = useCallback((json: { state: string; entries?: LedgerEntry[] }) => {
     if (json.state === "ok") {
-      if (p !== undefined) {
-        writePass(p);
-        setPass(p);
-      }
       setEntries(json.entries ?? []);
       setState("ok");
       return true;
     }
-    if (json.state === "wrong") writePass("");
-    setState((["no-store", "need-setup", "locked", "wrong", "too-many"].includes(json.state) ? json.state : "error") as State);
+    setState(json.state === "no-store" ? "no-store" : "error");
     return false;
   }, []);
 
-  // 最初の読み込み（保存してある合言葉で開く）
+  // 最初の読み込み
   useEffect(() => {
     const t = setTimeout(async () => {
-      const p = readPass();
       try {
-        apply(await call("GET", undefined, p), p);
+        apply(await call("GET"));
       } catch {
         setState("error");
       }
@@ -201,24 +174,6 @@ export default function Ledger() {
 
   const summary = useMemo(() => summarize(entries), [entries]);
 
-  const unlock = async (setup: boolean) => {
-    const p = passInput.normalize("NFKC").trim();
-    if (!p) return;
-    setBusy(true);
-    try {
-      const json = setup ? await call("POST", { action: "setup", pass: p }, p) : await call("GET", undefined, p);
-      if (json.state === "too-short") setNotice("合言葉は4文字以上にしてください");
-      else if (apply(json, p)) {
-        setPassInput("");
-        setNotice("");
-      }
-    } catch {
-      setState("error");
-    } finally {
-      setBusy(false);
-    }
-  };
-
   if (state === "loading") return <p className="text-sm text-gray-400">帳簿を読み込み中…</p>;
 
   if (state === "no-store") {
@@ -238,45 +193,6 @@ export default function Ledger() {
       <p className="rounded-lg border border-red-700 bg-red-900/30 p-3 text-sm">
         帳簿を読み込めませんでした。少し待ってから開き直してください。
       </p>
-    );
-  }
-
-  if (state !== "ok") {
-    const setup = state === "need-setup";
-    return (
-      <div className="space-y-3">
-        <p className="text-sm leading-relaxed text-gray-300">
-          {setup
-            ? "はじめに帳簿の合言葉を決めてください（4文字以上）。このスマホには覚えさせるので、次からは入力不要です。他の人はこの合言葉がないと帳簿を見られません。"
-            : "帳簿は合言葉で鍵をかけています。合言葉を入れてください。"}
-        </p>
-        {state === "wrong" && <p className="text-sm font-bold text-red-400">合言葉が違います</p>}
-        {state === "too-many" && <p className="text-sm font-bold text-red-400">間違いが続いたので1時間ロック中です</p>}
-        <form
-          className="flex gap-2"
-          onSubmit={(ev) => {
-            ev.preventDefault();
-            unlock(setup);
-          }}
-        >
-          <input
-            type="password"
-            autoComplete={setup ? "new-password" : "current-password"}
-            value={passInput}
-            onChange={(ev) => setPassInput(ev.target.value)}
-            placeholder="合言葉"
-            className="min-w-0 flex-1 rounded-lg border border-gray-600 bg-gray-800 px-3 py-2 text-base"
-          />
-          <button
-            type="submit"
-            disabled={busy}
-            className="rounded-lg bg-yellow-500 px-4 py-2 font-bold text-black disabled:opacity-50"
-          >
-            {setup ? "決める" : "開く"}
-          </button>
-        </form>
-        {notice && <p className="text-sm text-red-400">{notice}</p>}
-      </div>
     );
   }
 
@@ -331,12 +247,6 @@ export default function Ledger() {
         onImport={(csv, mode) =>
           save({ action: "import", csv, mode }, mode === "replace" ? "CSVの中身で帳簿を置き換えました" : "CSVを取り込みました")
         }
-        onLock={() => {
-          writePass("");
-          setPass("");
-          setEntries([]);
-          setState("locked");
-        }}
       />
     </div>
   );
@@ -707,12 +617,10 @@ function DataTools({
   entries,
   busy,
   onImport,
-  onLock,
 }: {
   entries: LedgerEntry[];
   busy: boolean;
   onImport: (csv: string, mode: "merge" | "replace") => Promise<boolean>;
-  onLock: () => void;
 }) {
   const [csv, setCsv] = useState("");
   const [mode, setMode] = useState<"merge" | "replace">("merge");
@@ -792,11 +700,6 @@ function DataTools({
               取り込む
             </button>
           </div>
-        </div>
-        <div className="border-t border-gray-800 pt-2 text-right">
-          <button type="button" onClick={onLock} className="text-xs text-gray-400 underline">
-            このスマホで鍵をかけ直す（合言葉を忘れさせる）
-          </button>
         </div>
       </div>
     </details>

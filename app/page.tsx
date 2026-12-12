@@ -203,7 +203,7 @@ export default async function Home() {
     <Section
       id="ledger"
       title="実戦の帳簿"
-      summary="実際に買った記録。累計収支・連敗・的中率。合言葉で鍵つき"
+      summary="実際に買った記録。累計収支・連敗・的中率"
       defaultOpen
       accent="yellow"
     >
